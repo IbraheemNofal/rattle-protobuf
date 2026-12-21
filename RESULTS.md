@@ -12,7 +12,8 @@ Every number below was measured on this one machine, single thread, pinned to CP
 ## What is proved
 
 `bazel build //pbwire //bench:bench //bench:bench.o3` passes: **every clause in `pbwire/src/lib.rt`
-checks, with no hand proofs and nothing dropped or weakened.** For every input:
+checks, with nothing dropped or weakened.** The default tactic closed every goal, given the loop
+invariants and the hand-written lemmas in `pbwire/proofs/`; no goal needed a hand-written answer. For every input:
 
 - memory safety and no panics/overflow in every function (`#![total]`), and termination;
 - the cursor clauses (`within`, `progress`) of every reader;
@@ -32,7 +33,8 @@ These are covered by testing instead.
 
 **Testing:** the proved binary's output equals the C reference walker on 21 edge cases, 49 malformed
 inputs and 100,000 fuzz messages (0 differ); Google C++ round-trips all corpora; reference vs strict
-`CodedInputStream` agree on 1,000,000 differential fuzz cases.
+`CodedInputStream` agree on 1,000,000 differential fuzz cases (10,000,000 in an earlier cloud run,
+`pbwire-bench/results/`).
 
 ## Benchmark, round 1 (first run): schema-less top-level walk (same work for every row), MB/s, higher is better
 
@@ -64,7 +66,12 @@ Takeaways:
   of upb on medium/large (inside run-to-run spread).
 - 1.2-1.5x Google's `CodedInputStream`; 1.4-1.9x when Google does the same SPEC checks.
 - Versus the identical source compiled by rustc: 2.4x (small), 2.7x (medium), 2.5x (large),
-  1.6x (varint). The bounds/overflow checks are proved away instead of checked at run time.
+  1.6x (varint). This is mostly not runtime checks: the rustc build has overflow checks off
+  (rustc's default at `-O3`), removing every bounds check from it changed speed by only about 10%
+  either way (tested on a cloud VM), and the plain C reference walker (no proofs) is itself 1.4-2.3x the rustc build.
+  Against that C walker, Rattle is 1.1-1.2x.
+- On medium and large, MB/s mostly reflects length-delimited payload that the walk steps over
+  without reading; it measures per-field cost more than bytes decoded.
 - On varint-heavy data, Google's schema-aware C++ parse (1021 MB/s) is still slightly faster than any
   schema-less walker: generated code knows each field's type and skips the generic tag dispatch.
 
@@ -94,7 +101,7 @@ version: +11% small, +9% medium, +18% large, +4% varint-heavy.
 `read_varint` reads 8 bytes as one little-endian word, finds the terminating byte with
 `trailing_zeros(!w & 0x8080808080808080)`, and packs the 7-bit groups. It is fully proved against the
 same contracts (`value`, `stops`, `continues` unchanged), which took about 800 lines of proof
-(`proofs/Word.antt`, `proofs/Answers.antt`, mostly generated case splits). Five planted bugs, three
+(`proofs/Word.antt`, `proofs/Answers.antt`, mostly generated case splits; not in this repo yet). Five planted bugs, three
 in the code and two in the lemmas, were all rejected. It is 10% faster than round 2 on varint-heavy
 data, but 4 to 8% slower on the other corpora, so round 2 remains the default.
 

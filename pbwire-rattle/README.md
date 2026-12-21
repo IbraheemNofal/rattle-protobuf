@@ -1,13 +1,8 @@
 # pbwire-rattle: a verified protobuf wire-format reader in Rattle
 
-> **Status: the logic is tested, the proofs are not yet checked.** Building Rattle's compiler
-> takes 32 GiB of RAM, and the machine this was written on has 15 GiB, so nothing here has been
-> through Rattle's compiler or prover yet. What *has* been checked: the exact source of
-> `pbwire/src/lib.rt` and `bench/src/main.rs`, with contracts stripped and compiled by rustc
-> (`tools/rustcheck/build.sh`), gives output identical to the benchmark's reference walker on
-> 21 edge cases, 49 malformed inputs and 100,000 fuzz-generated messages, and the reference
-> itself agreed with Google's `CodedInputStream` on 10M differential fuzz cases
-> (see `../pbwire-bench`).
+> **Status: proved.** With Rattle at commit `3237c14`, `bazel build //pbwire //bench:bench //bench:bench.o3`
+> passes: every contract below checks. See [../RESULTS.md](../RESULTS.md) for the build, the
+> planted-bug checks and the benchmark.
 
 `pbwire` reads the protobuf wire format from a byte slice with a cursor: varints, zigzag,
 fixed32/64, tags, length-delimited payloads, groups, and a `walk` over a message's top-level
@@ -26,7 +21,6 @@ fields. The aim is a small, security-relevant parser whose memory safety and ter
 | `pbwire/proofs/Lib.antt` | The default tactic's rule set |
 | `bench/src/main.rs` | Benchmark driver, in Rattle's Rust dialect (proved memory-safe, no contract) |
 | `tools/strip_contracts.py`, `tools/rustcheck/build.sh` | Build the same source with rustc to test the logic (proves nothing) |
-| `notes/Answers.antt.draft` | Draft hand proofs for goals the tactic may leave open (names are guesses) |
 
 ## The library
 
@@ -160,50 +154,10 @@ For a speed comparison with Google, a C++ harness over the same frames should us
 `WireFormatLite::SkipField`, apply the semantics above, and print the same line. It isn't
 included here.
 
-## Where it may not check (honest list)
+## How the proofs went
 
-Nothing here was compiled. In rough order of how likely each is to need work:
-
-1. **`read_varint`'s functional goals will probably need hand answers.** The memory-safety goals
-   are linear arithmetic, which the default tactic should close. The functional ones need
-   `bit_or` turned into `+`, a `get_elem?`-to-`get_or` bridge, `(start + i + 1) - start` turned into
-   `i + 1` inside `varint_value`, and a case split on `j` for `continues`. `proofs/Varint.antt` has
-   lemmas for each (`varint_grows` does the whole step), and some are in the rule set, but the
-   tactic may not chain them. `notes/Answers.antt.draft` sketches the answers; its goal and fact
-   names are guesses. **Fallback:** set `VarintSoFar` to `Unit {0}` in `Invariants.antt` and delete
-   the `value`, `stops` and `continues` clauses; memory safety is unaffected.
-2. **Callers using `(v : ℕ) → result ≡ Ok v → …` clauses.** `walk`, `skip_group`, `read_len`,
-   `read_tag` and `read_bytes` need the tactic to apply a callee's `progress` to the `in_ok-…` fact
-   of its `?`. If it doesn't, their `-preserved`, `-smaller` (measure) and `overflow_add` goals stay
-   open. The answer is then one line, e.g. `known.read_varint-key.ensures.progress _ known.in_ok-key.is`
-   plus `omega`, but the step names are guesses until printed.
-3. **The proofs' own syntax.** `proofs/Varint.antt` was written from examples, never parsed. Spots I
-   am least sure of: `rw (eq) term` with one equation; whether `low < 128` is accepted where
-   `low < 2 ^ 7` is expected (needs `2 ^ 7` to compute); `λ (o : Option ℕ). elim o [ none ↦ 0 | some x ↦ x ]`;
-   `omega` with `2 ^ shift * 128` and `low * 2 ^ shift` as atoms in `group_bound`.
-4. **Zigzag's `ensures`.** It relies on how a clause sees `-x` and `- 1` on `i32`/`i64` and on the
-   tactic deciding `cond (eqb (n % 2) 0) ..` from the `if`'s fact. If it stays open, it is safe to
-   delete the two `ensures` lines (the functions stay proved total).
-5. **`types.Tag` in `read_tag`'s clause.** I followed `library/std/tests/iterators/collected`
-   (`(it : types.Entry)`). If the name is wrong, the error will list what `types` has.
-6. **`skip_group`'s stack** `[0u32; MAX_GROUP_DEPTH]`: whether the array keeps its length fact
-   across the loop without `length now.open ≡ 100` (I included it; it may need `length-set` in the
-   rule set), and whether `MAX_GROUP_DEPTH-value` computes in goals as the docs say.
-7. **`match` arms that all `continue` or `return`.** I wrote them this way so no arms join (a join
-   needs a hand `elim` on `branch`). I am assuming the compiler accepts the unreachable end of the
-   loop body and names one `-preserved` goal per arm.
-8. **Casts without `#![targets("x86_64-linux")]`.** I left the line out so `bench` (a `.rs` root)
-   doesn't have to list targets too. The `usize`/`u64` casts in `read_len` and `walk` then rely on
-   the `wide_words` fact that functions with a `u64` get. If those cast goals stay open, add the
-   line to `lib.rt` (and, if the build asks, to `bench`).
-9. **Invariant field names.** `now.args.pos.old` for a `&mut` parameter's value on entry; measures
-   written `length now.buf - now.p` (a measure sees a `&` as the list itself). Both follow the
-   skill's notes; `'groups`, `'tags` and `'top` labels name the loops.
-10. **`bench/src/main.rs`.** Uses `std::env::args().next_bytes()`, `std::process::exit`,
-    `Read::read_to_end` on `stdin()`, `wrapping_add`, `{:016x}` and `pbwire::walk` across crates.
-    All appear in Rattle's library or tests, but not together in one `.rs` root.
-11. **`MODULE.bazel`'s path** assumes `../rattle/rattle`.
-12. **Speed.** `read_varint` is a plain byte loop (no 8-bytes-at-a-time fast path), every field is a
-    call, so expect it to trail
-    upb at first; `rattle/skills/rattle/references/large.md` is the guide for making it fast under
-    the same contracts.
+Everything above checked on the first full run. Given the loop invariants in
+`proofs/Invariants.antt` and the lemmas in `proofs/Varint.antt` (written by hand, then added to the
+rule set in `proofs/Lib.antt`), Rattle's default tactic closed every goal, including
+`read_varint`'s functional ones. No goal needed a hand-written answer. Bugs planted on purpose were
+rejected (see [../RESULTS.md](../RESULTS.md)).

@@ -10,7 +10,8 @@ It's benchmarked against Google's protobuf C++, Google's upb and Rust's prost on
 AI has made writing code much faster. Checking that code does what it should hasn't sped up nearly
 as much. Rattle's bet is that machine-checked proofs can close that gap: you write
 `requires`/`ensures` contracts, an AI helps write the proofs, and the compiler refuses to build until
-the proofs check, all the way down to the x86 machine code. This repo tries that on a small,
+the proofs check. The backend's proof reaches x86 machine code, but against a model of x86 and Linux
+that is tested, not proved, and Rattle's front end is trusted too (see the trusted base below). This repo tries that on a small,
 security-relevant piece of real infrastructure: parsing untrusted protobuf bytes.
 
 ## Results (one machine: Ryzen 7 7700, Ubuntu 22.04)
@@ -32,8 +33,13 @@ security-relevant piece of real infrastructure: parsing untrusted protobuf bytes
 
 How to read these numbers:
 - Rattle is 1.3 to 1.6x Google's C++ `CodedInputStream` reader, 1.3 to 1.6x prost, and 1.6 to 3.1x
-  the *identical source* built by rustc. The bounds and overflow checks are proved away instead
-  of checked at run time.
+  the *identical source* built by rustc. That rustc gap is **not** mainly the cost of runtime
+  checks: the rustc build already has overflow checks off (rustc's default at `-O3`), and in a
+  test on a cloud VM, a build with every bounds check removed moved by only about 10% either way.
+  A plain C walker (`pbwire_ref`, no proofs) is also 1.4 to 2.3x the rustc build, and Rattle is 1.1
+  to 1.3x that C walker. The gap is mostly how rustc compiles this particular code.
+- On medium and large, most of each message is length-delimited payload that a walk steps over
+  without reading, so MB/s there mostly measures per-field cost, not bytes decoded.
 - Google's code is protobuf 27.2 (C++ `io::CodedInputStream` and upb's wire reader, from the same
   release), built at -O2 by the harness. Rebuilding it at -O3 barely moved its numbers.
 - Against upb it's **on par** (nominally 1.06 to 1.11x). Identical machine code placed 16 bytes apart ran up to 20% apart on
@@ -42,8 +48,9 @@ How to read these numbers:
 - This is a **walk**, not a full parse into generated messages. Google's schema-aware C++ parse is
   still faster on varint-heavy data (about 1,021 MB/s).
 - Every decoder's output was checked against a reference walker on edge cases, malformed inputs and
-  100,000 fuzz cases. The reference agreed with Google's `CodedInputStream` on 1,000,000
-  differential fuzz cases.
+  100,000 fuzz cases. The reference agreed with Google's `CodedInputStream` (plus the SPEC checks) on
+  1,000,000 differential fuzz cases on this machine, and on 10,000,000 in an earlier cloud run
+  ([pbwire-bench/results](pbwire-bench/results/cloud-vm-4core-2026-12-19.txt)).
 
 Full details, including the optimization rounds and what didn't work: [RESULTS.md](RESULTS.md).
 
