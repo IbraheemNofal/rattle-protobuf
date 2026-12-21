@@ -31,9 +31,12 @@ security-relevant piece of real infrastructure: parsing untrusted protobuf bytes
 | same Rattle source compiled by rustc | 1341 | 4630 | 22478 | 605 |
 
 How to read these numbers:
-- Rattle is about 1.35 to 1.6x Google's C++ reader, and 2 to 3x the *identical source* built by
-  rustc. The bounds and overflow checks are proved away instead of checked at run time.
-- Against upb it's **on par**. Identical machine code placed 16 bytes apart ran up to 20% apart on
+- Rattle is 1.3 to 1.6x Google's C++ `CodedInputStream` reader, 1.3 to 1.6x prost, and 1.6 to 3.1x
+  the *identical source* built by rustc. The bounds and overflow checks are proved away instead
+  of checked at run time.
+- Google's code is protobuf 27.2 (C++ `io::CodedInputStream` and upb's wire reader, from the same
+  release), built at -O3. Rebuilding it at -O2 or -O3 barely moved its numbers.
+- Against upb it's **on par** (nominally 1.06 to 1.11x). Identical machine code placed 16 bytes apart ran up to 20% apart on
   this CPU. The Rattle rows are medians over 12 code placements, but the rivals weren't
   re-measured that way, so a few-percent lead isn't meaningful.
 - This is a **walk**, not a full parse into generated messages. Google's schema-aware C++ parse is

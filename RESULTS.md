@@ -34,7 +34,7 @@ These are covered by testing instead.
 inputs and 100,000 fuzz messages (0 differ); Google C++ round-trips all corpora; reference vs strict
 `CodedInputStream` agree on 1,000,000 differential fuzz cases.
 
-## Benchmark: schema-less top-level walk (same work for every row), MB/s, higher is better
+## Benchmark, round 1 (first run): schema-less top-level walk (same work for every row), MB/s, higher is better
 
 | decoder | small (49 B) | medium (806 B) | large (64.7 KB) | varint-heavy |
 |---|---:|---:|---:|---:|
@@ -81,3 +81,39 @@ every goal, including the functional ones. O3 already inlines `read_varint` into
 its loop, so the remaining gap to upb on medium/large is per-field dispatch. Next ideas: a
 single-byte-tag fast path inside `walk`; reading 8 bytes at once for varints (needs a lemma relating
 a u64 load to the byte list).
+
+## Round 2: dispatch order in `walk` (kept)
+
+Replacing `walk`'s `match` on the wire type with an if-chain that tests the common types first
+(LEN, VARINT, I32, I64) removed an indirect jump table that O3 had generated. No proof changes were
+needed. Measured as the median over 12 code placements (see round 3), versus the first delivered
+version: +11% small, +9% medium, +18% large, +4% varint-heavy.
+
+## Round 3: 8-byte-at-a-time varints (proved, not kept as default)
+
+`read_varint` reads 8 bytes as one little-endian word, finds the terminating byte with
+`trailing_zeros(!w & 0x8080808080808080)`, and packs the 7-bit groups. It is fully proved against the
+same contracts (`value`, `stops`, `continues` unchanged), which took about 800 lines of proof
+(`proofs/Word.antt`, `proofs/Answers.antt`, mostly generated case splits). Five planted bugs, three
+in the code and two in the lemmas, were all rejected. It is 10% faster than round 2 on varint-heavy
+data, but 4 to 8% slower on the other corpora, so round 2 remains the default.
+
+**Code placement.** Instruction-identical builds of `walk` placed 16 bytes apart ran up to 20% apart
+on this CPU. The round 2 and 3 Rattle numbers are therefore medians over 12 code placements. The
+rival decoders were not re-measured that way, so leads of a few percent over upb are not meaningful.
+An earlier note that proved builds run faster than unproved ones was the same placement effect.
+
+Final full benchmark (MB/s, schema-less walk, Rattle = round 2):
+
+| decoder | small | medium | large | varint-heavy |
+|---|---:|---:|---:|---:|
+| **Rattle, proved, O3** | **3425** | **14195** | **60356** | **983** |
+| upb wire reader | 3092 | 13368 | 56452 | 919 |
+| prost `decode_varint` walk | 2313 | 9019 | 42222 | 753 |
+| Google C++ `CodedInputStream` | 2184 | 10379 | 45163 | 732 |
+| same source, rustc | 1341 | 4630 | 22478 | 605 |
+
+(prost figures from the round 2 run.) Ratios for Rattle: 1.34 to 1.57x `CodedInputStream`, 1.31 to
+1.57x prost, 1.62 to 3.07x rustc, 1.06 to 1.11x upb (on par, given placement noise).
+
+The round 2 and round 3 source files are being synced from the benchmark machine.
