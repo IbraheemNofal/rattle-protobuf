@@ -35,7 +35,7 @@ How to read these numbers:
   the *identical source* built by rustc. The bounds and overflow checks are proved away instead
   of checked at run time.
 - Google's code is protobuf 27.2 (C++ `io::CodedInputStream` and upb's wire reader, from the same
-  release), built at -O3. Rebuilding it at -O2 or -O3 barely moved its numbers.
+  release), built at -O2 by the harness. Rebuilding it at -O3 barely moved its numbers.
 - Against upb it's **on par** (nominally 1.06 to 1.11x). Identical machine code placed 16 bytes apart ran up to 20% apart on
   this CPU. The Rattle rows are medians over 12 code placements, but the rivals weren't
   re-measured that way, so a few-percent lead isn't meaningful.
