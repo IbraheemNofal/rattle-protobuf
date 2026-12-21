@@ -1,0 +1,59 @@
+>> building benchmarks
+>> building prost benchmark
+>> corpus round-trip check (Google C++ parse + re-serialize == input)
+roundtrip msgs=172735 mismatches=0
+roundtrip msgs=10413 mismatches=0
+roundtrip msgs=130 mismatches=0
+roundtrip msgs=10710 mismatches=0
+>> differential fuzz: 10000000 cases (ref vs CodedInputStream strict / Google / upb)
+cases=10000000 seed=1 pool=21193
+ref accepted=2147840 rejected=7852160
+  ref reject varint_trunc                       453391
+  ref reject varint_long(>10B or 10th byte>1)   971241
+  ref reject tag>0xFFFFFFFF                     1004913
+  ref reject field_zero                         982221
+  ref reject wiretype_3/4/6/7                   3205478
+  ref reject fixed_trunc                        191565
+  ref reject len_past_end                       1043351
+ref vs cis_strict mismatches: 0
+divergences vs Google-semantics walkers (expected, see README):
+  google-cis: lib accepts, ref rejects [tag>0xFFFFFFFF]               93686   smallest: f8b08080107f
+  google-cis: lib accepts, ref rejects [varint_long(>10B or 10th byte>1)]      33227   smallest: 08ffbfffffffffffffff7f
+  upb-wire: lib accepts, ref rejects [varint_long(>10B or 10th byte>1)]      27819   smallest: 08ffbfffffffffffffff7f
+  upb-wire: ref accepts, lib rejects                                  20831   smallest: e2808080800000
+>> host: Linux 6.18.44-fc-v3140 x86_64;  Intel(R) Xeon(R) Processor @ 2.30GHz
+
+== Verification: per-message output vs pbwire_ref (ITER=0) ==
+  C++ CodedInputStream walk                    edge.bin: 0/21 differ; malformed.bin: 4/49 differ; fuzzcases.bin: 1103/100000 differ
+  C++ CodedInputStream walk +SPEC checks       edge.bin: 0/21 differ; malformed.bin: 0/49 differ; fuzzcases.bin: 0/100000 differ
+  upb wire-reader walk                         edge.bin: 1/21 differ; malformed.bin: 2/49 differ; fuzzcases.bin: 341/100000 differ
+  prost decode_varint walk                     edge.bin: 0/21 differ; malformed.bin: 0/49 differ; fuzzcases.bin: 0/100000 differ
+  fast_walk (extra)                            edge.bin: 0/21 differ; malformed.bin: 0/49 differ; fuzzcases.bin: 0/100000 differ
+  (Google CIS and upb walks are expected to differ on a few malformed inputs: see README 'Divergences')
+
+== Throughput: median of 5 runs, single thread, pinned to CPU 2 ==
+corpora: small = 172735 msgs / 8.4 MB (avg 49 B), medium = 10413 msgs / 8.4 MB (avg 806 B), large = 130 msgs / 8.4 MB (avg 64707 B), varint = 10710 msgs / 8.4 MB (avg 783 B)
+
+### Schema-less top-level walks (same work as SPEC.md; apples-to-apples)
+
+| decoder                                      |  small MB/s |  small ns/msg | medium MB/s | medium ns/msg |  large MB/s |  large ns/msg | varint MB/s | varint ns/msg | check |
+|----------------------------------------------|-------------|---------------|-------------|---------------|-------------|---------------|-------------|---------------|-------|
+| pbwire_ref (C reference walker)              |      1759.6 |          27.6 |      5940.7 |         135.6 |     20073.5 |        3223.5 |       514.3 |        1523.0 | ok |
+| C++ CodedInputStream walk                    |      1474.7 |          32.9 |      6068.8 |         132.8 |     22590.4 |        2864.4 |       444.1 |        1763.9 | ok |
+| C++ CodedInputStream walk +SPEC checks       |      1418.5 |          34.2 |      5043.9 |         159.7 |     14946.9 |        4329.1 |       433.1 |        1808.7 | ok |
+| upb wire-reader walk                         |      1977.8 |          24.6 |      6484.2 |         124.3 |     18492.5 |        3499.1 |       528.7 |        1481.5 | ok |
+| prost decode_varint walk                     |      1580.4 |          30.7 |      4895.3 |         164.6 |     17166.2 |        3769.4 |       499.9 |        1566.9 | ok |
+| fast_walk (extra)                            |      1803.1 |          26.9 |      6856.4 |         117.5 |     18125.2 |        3570.0 |       553.4 |        1415.4 | ok |
+
+### Full schema-aware parse into generated messages (decodes nested messages, validates UTF-8, allocates; much more work than a walk)
+
+| decoder                                      |  small MB/s |  small ns/msg | medium MB/s | medium ns/msg |  large MB/s |  large ns/msg | varint MB/s | varint ns/msg | check |
+|----------------------------------------------|-------------|---------------|-------------|---------------|-------------|---------------|-------------|---------------|-------|
+| C++ full parse (reused msg)                  |       814.9 |          59.6 |       819.6 |         983.0 |       938.6 |       68942.5 |       653.4 |        1198.8 | ok |
+| C++ full parse (arena/msg)                   |       424.0 |         114.5 |       506.4 |        1591.0 |       671.6 |       96354.6 |       460.0 |        1702.6 | ok |
+| upb full parse (arena/msg)                   |       549.6 |          88.4 |       623.7 |        1291.7 |       696.9 |       92846.2 |       299.6 |        2614.3 | ok |
+| prost full decode (new msg)                  |       615.5 |          78.9 |       373.3 |        2158.4 |       396.9 |      163019.1 |       277.4 |        2823.8 | ok |
+| prost full merge (reused msg)                |       753.4 |          64.5 |       492.2 |        1636.7 |       452.4 |      143031.7 |       389.0 |        2013.8 | ok |
+
+largest run-to-run spread (max-min)/median: 28.6% (C++ CodedInputStream walk, large)
+MB/s = 10^6 payload bytes (excluding 4-byte frame prefixes) per second; ns/msg = time per pass / message count.

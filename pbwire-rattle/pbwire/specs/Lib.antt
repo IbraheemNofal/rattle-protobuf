@@ -1,0 +1,22 @@
+-- The definitions that pbwire's contracts use. Read these to know what the contracts claim.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+
+-- The number whose base-128 digits, least significant first, are the low 7 bits of the
+-- `count` bytes of `bytes` that start at index `start`:
+--   sum over k < count of (bytes[start + k] mod 128) * 2^(7k).
+-- This is what a protobuf varint means (before any truncation to 64 bits, which pbwire
+-- rejects instead).
+abbrev pub varint_value : List ℕ → ℕ → ℕ → ℕ
+varint_value bytes start zero = 0
+varint_value bytes start (suc k) =
+    varint_value bytes start k + (get_or bytes (start + k) 0 % 128) * (2 ^ (7 * k))
+
+-- Zigzag decoding: 0, 1, 2, 3, 4, .. mean 0, -1, 1, -2, 2, ..
+abbrev pub unzigzag : ℕ → ℤ
+unzigzag n = cond (eqb (n % 2) 0) (pos (n / 2)) ((pos 0 -ℤ pos (n / 2)) -ℤ pos 1)

@@ -1,0 +1,12 @@
+"""pbwire: a verified protobuf wire-format reader in Rattle. Modeled on rattle/tests/outside."""
+
+module(name = "pbwire_rattle")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    # The `rattle/` folder of a Rattle checkout (the one that holds MODULE.bazel, bazel/, library/).
+    # This assumes the checkout is a sibling of this folder: ../rattle/rattle.
+    # Edit this line, and the one in .bazelrc, if yours is elsewhere.
+    path = "../rattle/rattle",
+)

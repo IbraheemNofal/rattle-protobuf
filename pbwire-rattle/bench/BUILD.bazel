@@ -1,0 +1,33 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Proved build (dev optimization level). `bazel-bin/bench/bench` after `bazel build //bench`.
+rattle_binary(
+    name = "bench",
+    deps = [
+        "//pbwire",
+        "@rattle//library/std",
+    ],
+)
+
+# Proved build, optimized: use this one for timing.
+rattle_binary(
+    name = "bench.o3",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//pbwire",
+        "@rattle//library/std",
+    ],
+)
+
+# Skips all proofs (this crate's and pbwire's). Only for running the code before the proofs check.
+# Rattle guarantees nothing about such a build.
+rattle_binary(
+    name = "bench.unproved",
+    o3 = True,
+    proved = False,
+    deps = [
+        "//pbwire",
+        "@rattle//library/std",
+    ],
+)

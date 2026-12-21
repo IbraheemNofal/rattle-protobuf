@@ -1,0 +1,7 @@
+-- The proofs. Most goals are left to the default tactic; see README.md for those that may not be.
+
+pub mod Varint
+from Rattle.core.specs.Lemmas.Auto use with_powers
+from Varint use add_group, at_get_or, varint_value-count, varint_value-next
+
+pub ruleset default_tactic = (with_powers, at_get_or, varint_value-next, varint_value-count, add_group)

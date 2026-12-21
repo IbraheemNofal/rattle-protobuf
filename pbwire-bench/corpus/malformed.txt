@@ -1,0 +1,49 @@
+0	3	truncated varint value
+1	52	truncated varint value at end of valid msg
+2	1	truncated tag
+3	51	truncated tag after valid msg
+4	12	overlong varint value (11 bytes)
+5	11	10th byte = 0x02
+6	11	10th byte = 0x7f
+7	12	10th byte has continuation bit
+8	12	overlong tag (11 bytes)
+9	6	tag value > 2^32-1
+10	11	tag 10th byte = 0x02
+11	2	wire type 3 (start group)
+12	1	wire type 4 (end group)
+13	2	wire type 6
+14	2	wire type 7
+15	52	group after valid fields
+16	2	field number 0, varint
+17	2	field number 0, LEN
+18	3	field 0 via non-canonical tag
+19	5	length past end
+20	5	length past end by 1
+21	7	length 2^32 (would wrap u32)
+22	12	length 2^63
+23	12	length 2^64-1
+24	7	length 2^31 (negative as int32)
+25	2	truncated length varint
+26	4	fixed32 truncated
+27	8	fixed64 truncated
+28	52	fixed64 truncated after valid msg
+29	220	medium msg truncated at 220/651
+30	6	medium msg truncated at 6/859
+31	711	medium msg truncated at 711/958
+32	124	medium msg truncated at 124/890
+33	572	medium msg truncated at 572/899
+34	154	medium msg truncated at 154/823
+35	246	medium msg truncated at 246/899
+36	641	medium msg truncated at 641/787
+37	370	medium msg truncated at 370/838
+38	527	medium msg truncated at 527/784
+39	812	medium msg truncated at 812/921
+40	710	medium msg truncated at 710/777
+41	536	medium msg truncated at 536/742
+42	287	medium msg truncated at 287/708
+43	852	medium msg truncated at 852/855
+44	292	medium msg truncated at 292/756
+45	349	medium msg truncated at 349/866
+46	430	medium msg truncated at 430/752
+47	130	medium msg truncated at 130/706
+48	601	medium msg truncated at 601/739

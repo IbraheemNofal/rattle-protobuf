@@ -1,0 +1,18 @@
+[package]
+name = "bench_prost"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+prost = "=0.14.6"
+bytes = "1"
+
+[build-dependencies]
+prost-build = "=0.14.6"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+debug = false

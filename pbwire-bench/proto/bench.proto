@@ -1,0 +1,45 @@
+// Benchmark schema for pbwire-bench. Every corpus message is a Record or a
+// VarintHeavy (see gen/gen_corpus.py); both are parsed as their own type by
+// the full-parse benchmarks.
+syntax = "proto3";
+
+package pbbench;
+
+message Inner {
+  int32 id = 1;
+  string name = 2;
+  double score = 3;
+  repeated sint64 deltas = 4;        // packed (proto3 default)
+}
+
+message Record {
+  uint64 id = 1;
+  int64 timestamp = 2;
+  int32 status = 3;                  // negative values -> 10-byte varints
+  sint32 delta = 4;                  // zigzag
+  sint64 offset = 5;                 // zigzag
+  fixed32 flags = 6;
+  fixed64 hash = 7;
+  double value = 8;
+  float ratio = 9;
+  bool active = 10;
+  string name = 11;
+  bytes payload = 12;
+  Inner inner = 13;
+  repeated Inner children = 14;
+  repeated uint32 counts = 15;       // packed
+  repeated fixed64 samples = 16;     // packed
+  repeated string tags = 17;
+  sfixed32 region = 18;
+  uint64 big_field_number = 2000;    // 2-byte tag
+}
+
+// Varint-heavy: unpacked repeated varints, so every value is its own
+// top-level field (tag + varint), mixing 1..10-byte encodings.
+message VarintHeavy {
+  repeated uint64 a = 1 [packed = false];
+  repeated int64 b = 2 [packed = false];   // includes negatives (10 bytes)
+  repeated sint64 c = 3 [packed = false];  // zigzag
+  repeated uint32 d = 4 [packed = false];
+  repeated bool e = 5 [packed = false];
+}

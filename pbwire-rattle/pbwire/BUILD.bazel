@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Building this target proves every contract in src/lib.rt. It fails unless every proof checks.
+rattle_library(
+    name = "pbwire",
+    deps = ["@rattle//library/std"],
+)

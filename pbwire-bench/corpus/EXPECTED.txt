@@ -1,0 +1,6 @@
+corpus/edge.bin 1743 msgs=21 ok=21 err=0 fields=222 xor=dfe2f521f0869cc4 bytes=706
+corpus/malformed.bin 9128 msgs=49 ok=1 err=48 fields=19 xor=7cc2b9f31d860472 bytes=631
+corpus/sample_large.bin 128001 msgs=2 ok=2 err=0 fields=1180 xor=0eb01987f810e292 bytes=125105
+corpus/sample_medium.bin 66216 msgs=84 ok=84 err=0 fields=2197 xor=e74ce3d3f79ac4c4 bytes=56959
+corpus/sample_small.bin 65560 msgs=1249 ok=1249 err=0 fields=7894 xor=c1b418560b4996e0 bytes=22410
+corpus/sample_varint.bin 65683 msgs=83 ok=83 err=0 fields=14599 xor=21a41864f281b607 bytes=0

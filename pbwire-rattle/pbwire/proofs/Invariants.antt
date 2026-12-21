@@ -1,0 +1,63 @@
+-- What each loop keeps, and the measure that shows it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.pbwire.crate.given use read_varint-given, skip_group-given, walk-given
+from Rattle.pbwire.specs use varint_value
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+
+-- The functional half of read_varint's invariant: what the first `i` bytes mean.
+-- To fall back to memory safety only, make this `Unit {0}` and delete the clauses
+-- `value`, `stops` and `continues` from read_varint in src/lib.rt.
+abbrev VarintSoFar : (bytes : List ℕ) (start i shift value : ℕ) → Type 0
+VarintSoFar bytes start i shift value =
+    (value < 2 ^ shift)
+    × (value ≡ varint_value bytes start i)
+    × ((j : ℕ) → start ≤ j → j < start + i → 128 ≤ get_or bytes j 0)
+
+abbrev pub read_varint {𝓁} : read_varint-given {𝓁, _}
+read_varint = record {
+  groups = λ now.
+      (now.start ≡ now.args.pos.old)
+      × (now.start ≤ length now.buf.now)
+      × (now.left ≡ length now.buf.now - now.start)
+      × (now.i ≤ now.left)
+      × (now.shift ≡ 7 * now.i)
+      × (now.shift ≤ 63)
+      × VarintSoFar now.buf.now now.start now.i now.shift now.value;
+  groups-measure = λ now. 63 - now.shift;
+  fast = λ now.
+      (now.start ≡ now.args.pos.old)
+      × (now.start ≤ length now.buf.now)
+      × (now.left ≡ length now.buf.now - now.start)
+      × (10 ≤ now.left)
+      × (now.i ≤ 9)
+      × (now.shift ≡ 7 * now.i)
+      × (now.shift ≤ 63)
+      × VarintSoFar now.buf.now now.start now.i now.shift now.value;
+  fast-measure = λ now. 63 - now.shift;
+}
+
+abbrev pub skip_group {𝓁} : skip_group-given {𝓁, _}
+skip_group = record {
+  tags = λ now.
+      (now.start ≡ now.args.pos.old)
+      × (now.start ≤ now.p)
+      × (now.p ≤ length now.buf.now)
+      × (1 ≤ now.depth)
+      × (now.depth ≤ 100)
+      × (length now.open ≡ 100);
+  tags-measure = λ now. length now.buf - now.p;
+}
+
+abbrev pub walk {𝓁} : walk-given {𝓁, _}
+walk = record {
+  top = λ now. (now.pos ≤ length now.buf.now) × (now.fields + now.bytes ≤ now.pos);
+  top-measure = λ now. length now.buf - now.pos;
+}

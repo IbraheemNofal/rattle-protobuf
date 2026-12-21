@@ -1,0 +1,87 @@
+-- Lemmas for read_varint's functional spec (`value`, `stops`, `continues`).
+-- They cite no goal, so this file needs no `mod .. where` header.
+
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.pbwire.specs use varint_value
+from native.Bits use bit_or_comm, mul-two-pow-bit_or, mul-two-pow-lt-two-pow
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from native.Nat use add_comm, mod-eq_of_lt, mul-le-mul_right, pow-add
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- One more group, written with `+ 1` as the code's `i += 1` gives it.
+pub varint_value-next : (bytes : List ℕ) (start k : ℕ)
+    → varint_value bytes start (k + 1)
+      ≡ varint_value bytes start k + (get_or bytes (start + k) 0 % 128) * (2 ^ (7 * k))
+varint_value-next bytes start k =
+    let s : k + 1 ≡ suc k = omega in
+    ap (varint_value bytes start) s
+
+-- An index's fact, `get_elem? bytes n ≡ some byte`, as the spec's `get_or`.
+pub at_get_or : (bytes : List ℕ) (n byte : ℕ) → get_elem? bytes n ≡ some byte → get_or bytes n 0 ≡ byte
+at_get_or bytes n byte at =
+    ap (λ (o : Option ℕ). elim o [ none ↦ 0 | some x ↦ x ])
+      (sym (get_elem?-eq-get_or bytes 0 (at_bound bytes n at)) ∙ at)
+
+-- `value | (low << shift)`, on u64, adds when `value` is below bit `shift` and nothing is lost.
+pub add_group : (value low shift : ℕ)
+    → value < 2 ^ shift
+    → low * 2 ^ shift < 2 ^ 64
+    → bit_or value (low * 2 ^ shift % 2 ^ 64) ≡ value + low * 2 ^ shift
+add_group value low shift below fits =
+    rw (mod-eq_of_lt fits)
+      (bit_or_comm value (low * 2 ^ shift)
+        ∙ mul-two-pow-bit_or shift low value below
+        ∙ add_comm (low * 2 ^ shift) value)
+
+-- After a 7-bit group, the value is below bit `shift + 7`.
+pub group_bound : (value low shift : ℕ)
+    → value < 2 ^ shift
+    → low < 128
+    → value + low * 2 ^ shift < 2 ^ (shift + 7)
+group_bound value low shift below small =
+    let le : low ≤ 127 = omega in
+    let most : low * 2 ^ shift ≤ 127 * 2 ^ shift = mul-le-mul_right (2 ^ shift) le in
+    let split : 2 ^ (shift + 7) ≡ 2 ^ shift * 128 = pow-add 2 shift 7 in
+    omega
+
+-- A group in the first nine bytes fits in 64 bits.
+pub group_fits : (low shift : ℕ) → low < 128 → shift ≤ 56 → low * 2 ^ shift < 2 ^ 64
+group_fits low shift small few = mul-two-pow-lt-two-pow 7 shift 64 low small omega
+
+-- The tenth byte, at shift 63, fits if it is 0 or 1.
+pub top_fits : (low shift : ℕ) → low < 2 → shift ≡ 63 → low * 2 ^ shift < 2 ^ 64
+top_fits low shift small is = rw is (mul-two-pow-lt-two-pow 1 63 64 low small omega)
+
+-- The whole step of read_varint's loop, and of its tenth byte: the new value is the spec's
+-- value of one more byte, and is below the next shift.
+pub varint_grows : (bytes : List ℕ) (start i shift value byte : ℕ)
+    → get_elem? bytes (start + i) ≡ some byte
+    → shift ≡ 7 * i
+    → value < 2 ^ shift
+    → value ≡ varint_value bytes start i
+    → byte % 128 * 2 ^ shift < 2 ^ 64
+    → (bit_or value (byte % 128 * 2 ^ shift % 2 ^ 64) ≡ varint_value bytes start (i + 1))
+      × (bit_or value (byte % 128 * 2 ^ shift % 2 ^ 64) < 2 ^ (shift + 7))
+varint_grows bytes start i shift value byte at sh below is fits =
+    let sum = add_group value (byte % 128) shift below fits in
+    let got = at_get_or bytes (start + i) byte at in
+    let next = varint_value-next bytes start i in
+    let low : byte % 128 < 128 = omega in
+    let bound = group_bound value (byte % 128) shift below low in
+    let equal : bit_or value (byte % 128 * 2 ^ shift % 2 ^ 64) ≡ varint_value bytes start (i + 1) =
+      sum
+        ∙ ap (λ v. v + byte % 128 * 2 ^ shift) is
+        ∙ ap (λ s. varint_value bytes start i + byte % 128 * 2 ^ s) sh
+        ∙ ap (λ b. varint_value bytes start i + b % 128 * 2 ^ (7 * i)) (sym got)
+        ∙ sym next in
+    (equal, rw sum bound)
+
+-- The spec's count, from the cursor: `(start + n) - start` is `n`.
+pub varint_value-count : (bytes : List ℕ) (start n : ℕ)
+    → varint_value bytes start (start + n - start) ≡ varint_value bytes start n
+varint_value-count bytes start n =
+    let s : start + n - start ≡ n = omega in
+    ap (varint_value bytes start) s

@@ -1,0 +1,3 @@
+# Takes your options for Rattle's folder, as rattle/tests/outside/.bazelrc does.
+# Keep this path in step with MODULE.bazel.
+try-import %workspace%/../rattle/rattle/user.bazelrc

@@ -1,0 +1,414 @@
+//! pbwire: a reader for the protobuf wire format, over a byte slice and a cursor.
+//!
+//! Every function here is `#[total]` (the crate's default): for every input it returns, and it
+//! never panics, indexes out of bounds or overflows. Errors are values of `DecodeError`.
+//!
+//! The cursor is a `pos: &mut usize` into `buf`. Each reader requires `pos ≤ buf.len()`,
+//! leaves it in `pos.old ..= buf.len()`, and on success moves it forward by at least one byte.
+//! On an error the cursor is left where it was (the code writes it only on success), but only
+//! the weaker `within` clause states that.
+//!
+//! Choices, matching ../pbwire-bench/SPEC.md (the benchmark's reference walker):
+//! - A varint has at most 10 bytes. An 11th byte, or a 10th byte above 1 (bits past 64), is
+//!   `Overlong`. Non-minimal encodings, such as `0x80 0x00`, are accepted, as Google's are.
+//! - A tag's key must fit in 32 bits (`BadTag`), its field number can't be 0 (`FieldZero`),
+//!   and its wire type can't be 6 or 7 (`BadWireType`).
+//! - `walk` rejects groups (`GroupInWalk`). `skip_group` is provided separately: it skips
+//!   nested groups up to `MAX_GROUP_DEPTH` levels and checks that END_GROUPs match.
+
+#![total]
+
+ghost { from native.List use get_or };
+
+/// Nested groups deeper than this are an error.
+pub const MAX_GROUP_DEPTH: usize = 100;
+
+pub const WIRE_VARINT: u8 = 0;
+pub const WIRE_I64: u8 = 1;
+pub const WIRE_LEN: u8 = 2;
+pub const WIRE_SGROUP: u8 = 3;
+pub const WIRE_EGROUP: u8 = 4;
+pub const WIRE_I32: u8 = 5;
+
+#[derive(Clone, Copy)]
+pub enum DecodeError {
+    /// The input ended inside a field.
+    Truncated,
+    /// A varint of more than 10 bytes, or whose value needs more than 64 bits.
+    Overlong,
+    /// A tag whose key doesn't fit in 32 bits.
+    BadTag,
+    /// A tag with field number 0.
+    FieldZero,
+    /// A tag with wire type 6 or 7.
+    BadWireType,
+    /// An END_GROUP with no START_GROUP open.
+    UnexpectedEndGroup,
+    /// An END_GROUP whose field number isn't that of the open group.
+    GroupMismatch,
+    /// More than `MAX_GROUP_DEPTH` nested groups.
+    TooDeep,
+    /// `walk` found a START_GROUP or END_GROUP. The benchmark spec (pbwire-bench/SPEC.md)
+    /// rejects groups at top level; `skip_group` is still available to other callers.
+    GroupInWalk,
+}
+
+/// A decoded tag: field number (1 ..= 2^29 - 1) and wire type (0 ..= 5).
+#[derive(Clone, Copy)]
+pub struct Tag {
+    pub field: u32,
+    pub wire: u8,
+}
+
+/// What `walk` found in one message's top-level fields.
+#[derive(Clone, Copy)]
+pub struct Summary {
+    /// How many top-level fields, groups included, each counted once.
+    pub fields: u64,
+    /// XOR of every top-level scalar: varints as read (u64), fixed64 as is, fixed32 zero-extended.
+    pub xor: u64,
+    /// Sum of the payload lengths of top-level length-delimited fields.
+    pub bytes: u64,
+}
+
+/// Reads a base-128 varint, least significant group first.
+///
+/// `value`, `stops` and `continues` are the functional spec: the bytes from `pos.old` to
+/// `pos.new` are one whole varint, and the result is its number.
+pub fn read_varint(buf: &[u8], pos: &mut usize) -> Result<u64, DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+    ensures progress {
+        (v : ℕ) → result ≡ Ok v → (pos.old < pos.new) × (pos.new ≤ pos.old + 10)
+    }
+    ensures value {
+        (v : ℕ) → result ≡ Ok v → v ≡ specs.varint_value buf.now pos.old (pos.new - pos.old)
+    }
+    ensures stops { (v : ℕ) → result ≡ Ok v → get_or buf.now (pos.new - 1) 0 < 128 }
+    ensures continues {
+        (v : ℕ) → result ≡ Ok v → (j : ℕ) → pos.old ≤ j → j + 1 < pos.new → 128 ≤ get_or buf.now j 0
+    }
+{
+    let start = *pos;
+    let left = buf.len() - start;
+    // Fast path: most tags and many values are one byte.
+    if left > 0 {
+        let first = buf[start];
+        if first < 128 {
+            *pos = start + 1;
+            return Ok(first as u64);
+        }
+    }
+    let mut i: usize = 0;
+    let mut shift: u32 = 0;
+    let mut value: u64 = 0;
+    // With 10 or more bytes left, no byte can run past the end: the same loop without the
+    // per-byte length check.
+    if left >= 10 {
+        'fast: while shift < 63 {
+            let byte = buf[start + i];
+            value |= ((byte % 128) as u64) << shift;
+            i += 1;
+            if byte < 128 {
+                *pos = start + i;
+                return Ok(value);
+            }
+            shift += 7;
+        }
+        let last = buf[start + i];
+        if last > 1 {
+            return Err(DecodeError::Overlong);
+        }
+        value |= ((last % 128) as u64) << shift;
+        i += 1;
+        *pos = start + i;
+        return Ok(value);
+    }
+    // The first nine bytes: each adds 7 bits.
+    'groups: while shift < 63 {
+        if i >= left {
+            return Err(DecodeError::Truncated);
+        }
+        let byte = buf[start + i];
+        value |= ((byte % 128) as u64) << shift;
+        i += 1;
+        if byte < 128 {
+            *pos = start + i;
+            return Ok(value);
+        }
+        shift += 7;
+    }
+    // The tenth byte, at shift 63, may only be 0 or 1.
+    if i >= left {
+        return Err(DecodeError::Truncated);
+    }
+    let last = buf[start + i];
+    if last > 1 {
+        return Err(DecodeError::Overlong);
+    }
+    value |= ((last % 128) as u64) << shift;
+    i += 1;
+    *pos = start + i;
+    Ok(value)
+}
+
+/// Reads a little-endian u32.
+pub fn read_fixed32(buf: &[u8], pos: &mut usize) -> Result<u32, DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+    ensures progress { (v : ℕ) → result ≡ Ok v → pos.new ≡ pos.old + 4 }
+{
+    let p = *pos;
+    if buf.len() - p < 4 {
+        return Err(DecodeError::Truncated);
+    }
+    let v = u32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]);
+    *pos = p + 4;
+    Ok(v)
+}
+
+/// Reads a little-endian u64.
+pub fn read_fixed64(buf: &[u8], pos: &mut usize) -> Result<u64, DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+    ensures progress { (v : ℕ) → result ≡ Ok v → pos.new ≡ pos.old + 8 }
+{
+    let p = *pos;
+    if buf.len() - p < 8 {
+        return Err(DecodeError::Truncated);
+    }
+    let v = u64::from_le_bytes([
+        buf[p],
+        buf[p + 1],
+        buf[p + 2],
+        buf[p + 3],
+        buf[p + 4],
+        buf[p + 5],
+        buf[p + 6],
+        buf[p + 7],
+    ]);
+    *pos = p + 8;
+    Ok(v)
+}
+
+/// Zigzag-decodes a 32-bit value: 0, 1, 2, 3, .. to 0, -1, 1, -2, ..
+pub fn zigzag32(n: u32) -> i32
+    ensures { result ≡ specs.unzigzag n }
+{
+    if n % 2 == 0 {
+        return (n / 2) as i32;
+    }
+    -((n / 2) as i32) - 1
+}
+
+/// Zigzag-decodes a 64-bit value.
+pub fn zigzag64(n: u64) -> i64
+    ensures { result ≡ specs.unzigzag n }
+{
+    if n % 2 == 0 {
+        return (n / 2) as i64;
+    }
+    -((n / 2) as i64) - 1
+}
+
+/// Splits a tag's key into field number and wire type, and checks both.
+pub fn decode_key(key: u64) -> Result<Tag, DecodeError> {
+    if key > 0xffff_ffff {
+        return Err(DecodeError::BadTag);
+    }
+    let field = (key / 8) as u32;
+    if field == 0 {
+        return Err(DecodeError::FieldZero);
+    }
+    let wire = (key % 8) as u8;
+    if wire > 5 {
+        return Err(DecodeError::BadWireType);
+    }
+    Ok(Tag { field, wire })
+}
+
+/// Reads a tag: a varint key, then `decode_key`.
+pub fn read_tag(buf: &[u8], pos: &mut usize) -> Result<Tag, DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+    ensures progress { (t : types.Tag) → result ≡ Ok t → pos.old < pos.new }
+{
+    let key = read_varint(buf, pos)?;
+    decode_key(key)
+}
+
+/// Reads a length prefix and steps over that many bytes. Returns the length `n`; the payload is
+/// `buf[pos.new - n .. pos.new]`. A length past the end of `buf` is `Truncated`.
+pub fn read_len(buf: &[u8], pos: &mut usize) -> Result<usize, DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+    ensures progress { (n : ℕ) → result ≡ Ok n → pos.old + n < pos.new }
+{
+    let mut p = *pos;
+    let len = read_varint(buf, &mut p)?;
+    let left = buf.len() - p;
+    if len > left as u64 {
+        return Err(DecodeError::Truncated);
+    }
+    let n = len as usize;
+    *pos = p + n;
+    Ok(n)
+}
+
+/// Reads a length-delimited payload and returns it as a sub-slice of `buf`.
+pub fn read_bytes<'a>(buf: &'a [u8], pos: &mut usize) -> Result<&'a [u8], DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+{
+    let n = read_len(buf, pos)?;
+    let end = *pos;
+    Ok(&buf[end - n..end])
+}
+
+/// Skips the rest of a group whose START_GROUP tag, with field number `field`, was just read.
+/// Nested groups are skipped too, up to `MAX_GROUP_DEPTH` open at once, and each END_GROUP must
+/// match the innermost open group.
+pub fn skip_group(buf: &[u8], pos: &mut usize, field: u32) -> Result<(), DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+    ensures progress { result ≡ Ok tt → pos.old < pos.new }
+{
+    let start = *pos;
+    let mut p = start;
+    // `open[0 .. depth]` are the field numbers of the open groups, the innermost last.
+    let mut open = [0u32; MAX_GROUP_DEPTH];
+    open[0] = field;
+    let mut depth: usize = 1;
+    'tags: loop {
+        let key = read_varint(buf, &mut p)?;
+        let tag = decode_key(key)?;
+        match tag.wire {
+            0 => {
+                read_varint(buf, &mut p)?;
+                continue;
+            }
+            1 => {
+                read_fixed64(buf, &mut p)?;
+                continue;
+            }
+            2 => {
+                read_len(buf, &mut p)?;
+                continue;
+            }
+            3 => {
+                if depth == MAX_GROUP_DEPTH {
+                    return Err(DecodeError::TooDeep);
+                }
+                open[depth] = tag.field;
+                depth += 1;
+                continue;
+            }
+            4 => {
+                let innermost = open[depth - 1];
+                if innermost != tag.field {
+                    return Err(DecodeError::GroupMismatch);
+                }
+                depth -= 1;
+                if depth == 0 {
+                    *pos = p;
+                    return Ok(());
+                }
+                continue;
+            }
+            5 => {
+                read_fixed32(buf, &mut p)?;
+                continue;
+            }
+            _ => {
+                return Err(DecodeError::BadWireType);
+            }
+        }
+    }
+}
+
+/// Skips one field's value, given its tag, which was just read.
+pub fn skip_field(buf: &[u8], pos: &mut usize, tag: Tag) -> Result<(), DecodeError>
+    requires { pos.old ≤ length buf.now }
+    ensures within { (pos.old ≤ pos.new) × (pos.new ≤ length buf.now) }
+{
+    match tag.wire {
+        0 => {
+            read_varint(buf, pos)?;
+            return Ok(());
+        }
+        1 => {
+            read_fixed64(buf, pos)?;
+            return Ok(());
+        }
+        2 => {
+            read_len(buf, pos)?;
+            return Ok(());
+        }
+        3 => {
+            return skip_group(buf, pos, tag.field);
+        }
+        5 => {
+            read_fixed32(buf, pos)?;
+            return Ok(());
+        }
+        4 => {
+            return Err(DecodeError::UnexpectedEndGroup);
+        }
+        _ => {
+            return Err(DecodeError::BadWireType);
+        }
+    }
+}
+
+/// Walks the top-level fields of one message, which is all of `buf`.
+///
+/// Counts the fields, XORs the scalar values (varint as u64, fixed64, fixed32 zero-extended),
+/// and adds up the payload lengths of length-delimited fields. Groups (wire types 3 and 4) are
+/// rejected with `GroupInWalk`, matching pbwire-bench/SPEC.md section 3.2. The first error ends
+/// the walk, and no partial summary is returned.
+pub fn walk(buf: &[u8]) -> Result<Summary, DecodeError> {
+    let mut pos: usize = 0;
+    let mut fields: u64 = 0;
+    let mut xor: u64 = 0;
+    let mut bytes: u64 = 0;
+    'top: while pos < buf.len() {
+        let key = read_varint(buf, &mut pos)?;
+        let tag = decode_key(key)?;
+        match tag.wire {
+            0 => {
+                let v = read_varint(buf, &mut pos)?;
+                xor ^= v;
+                fields += 1;
+                continue;
+            }
+            1 => {
+                let v = read_fixed64(buf, &mut pos)?;
+                xor ^= v;
+                fields += 1;
+                continue;
+            }
+            2 => {
+                let n = read_len(buf, &mut pos)?;
+                bytes += n as u64;
+                fields += 1;
+                continue;
+            }
+            5 => {
+                let v = read_fixed32(buf, &mut pos)?;
+                xor ^= v as u64;
+                fields += 1;
+                continue;
+            }
+            3 => {
+                return Err(DecodeError::GroupInWalk);
+            }
+            4 => {
+                return Err(DecodeError::GroupInWalk);
+            }
+            _ => {
+                return Err(DecodeError::BadWireType);
+            }
+        }
+    }
+    Ok(Summary { fields, xor, bytes })
+}

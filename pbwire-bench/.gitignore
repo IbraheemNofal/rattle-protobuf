@@ -1,0 +1,5 @@
+build/
+deps/
+rust/target/
+rust/Cargo.lock.bak
+__pycache__/
